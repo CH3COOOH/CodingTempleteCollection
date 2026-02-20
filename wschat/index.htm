@@ -138,7 +138,7 @@
       const value = inputEl.value;
       if (!value.trim()) return;
 
-      const payload = { type: 0, paylad: value }; // NOTE: 'paylad' as required
+      const payload = { type: 0, payload: value }; // NOTE: 'paylad' as required
 
       // Show immediately in chat
       appendMessage("You: ", value);
