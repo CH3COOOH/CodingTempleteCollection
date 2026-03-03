@@ -1,0 +1,231 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Chat</title>
+  <style>
+    :root { color-scheme: light; }
+    * { box-sizing: border-box; }
+    html, body { height: 100%; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial,
+                   "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif;
+      font-size: 16px;
+      line-height: 1.4;
+      background: #fff;
+      color: #111;
+    }
+
+    /* Full-height vertical layout */
+    .app {
+      height: 100vh;
+      height: 100dvh; /* better on mobile */
+      display: flex;
+      flex-direction: column;
+      padding: env(safe-area-inset-top) env(safe-area-inset-right)
+               env(safe-area-inset-bottom) env(safe-area-inset-left);
+    }
+
+    /* Top: messages */
+    .messages {
+      flex: 1 1 auto;
+      height: 360px;
+      overflow-y: auto;
+      padding: 12px;
+      border: 1px solid #ddd;
+      background: #fafafa;
+    }
+
+    .msg {
+      margin: 0 0 10px 0;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+
+    /* Bottom: input row */
+    .composer {
+      flex: 0 0 auto;
+      display: flex;
+      gap: 8px;
+      padding: 10px 12px;
+    }
+
+    textarea {
+      flex: 1 1 auto;
+      min-height: 3.2em; /* multi-line */
+      max-height: 40vh;
+      padding: 10px;
+      border: 1px solid #cfcfcf;
+      border-radius: 8px;
+      font: inherit;
+      resize: none;
+      outline: none;
+    }
+
+    textarea:focus {
+      border-color: #8a8a8a;
+    }
+
+    button {
+      flex: 0 0 auto;
+      padding: 0 14px;
+      border: 1px solid #cfcfcf;
+      border-radius: 8px;
+      background: #f7f7f7;
+      font: inherit;
+      cursor: pointer;
+      /* make same height as textarea */
+      align-self: stretch;
+    }
+
+    button:active { background: #efefef; }
+    
+    .message {
+      margin: 8px 0;
+      padding: 10px 12px;
+      border-radius: 10px;
+      background: #fff;
+      max-width: 80%;
+      box-shadow: 0 1px 2px rgba(0,0,0,0.06);
+    }
+    
+    .message--client { margin-left: auto; background: #e8f3ff; }
+    .message--server { background: #fff; }
+    .message--system { background: #BBBBBB; }
+    
+    .message pre {
+      overflow: auto;
+      padding: 10px;
+      background: #f6f8fa;
+      border-radius: 
+
+  </style>
+</head>
+
+<body>
+  <div class="app">
+    <div id="messages" class="messages" aria-live="polite"></div>
+
+    <div class="composer">
+      <textarea id="input" rows="3" placeholder="Type a message..."></textarea>
+      <button id="send" type="button">Send</button>
+    </div>
+  </div>
+  <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/dompurify@3/dist/purify.min.js"></script>
+  <script>
+    const WS_URL = "ws://localhost:9000";
+
+    const messagesEl = document.getElementById("messages");
+    const inputEl = document.getElementById("input");
+    const sendBtn = document.getElementById("send");
+
+    let ws;
+
+    /////////////////////////////////////
+
+    // 判断用户是否“已经在底部”，只有在底部才自动滚动（体验更好）
+    function isAtBottom(el, threshold = 20) {
+      return el.scrollTop + el.clientHeight >= el.scrollHeight - threshold;
+    }
+
+    function appendMarkdownMessage(markdownText, { role = "assistant" } = {}) {
+      const shouldAutoScroll = isAtBottom(messagesEl);
+    
+      // 1) Markdown -> HTML
+      // breaks: true 表示换行当成 <br>
+      const unsafeHtml = marked.parse(markdownText, { breaks: true });
+    
+      // 2) HTML 净化（防 XSS）
+      const safeHtml = DOMPurify.sanitize(unsafeHtml, {
+        USE_PROFILES: { html: true }
+      });
+    
+      // 3) 每条消息一个容器，方便样式/复制/定位
+      const msg = document.createElement("div");
+      msg.className = `message message--${role}`;
+      msg.innerHTML = safeHtml;
+    
+      messagesEl.appendChild(msg);
+    
+      // 4) 自动滚动到底（仅当用户原本就在底部）
+      if (shouldAutoScroll) {
+        messagesEl.scrollTop = messagesEl.scrollHeight;
+      }
+    }
+	/////////////////////////////////////
+
+
+    function appendMessage(prefix, text) {
+	  appendMarkdownMessage(text, { role: prefix });
+      //const p = document.createElement("p");
+      //p.className = "msg";
+      //p.textContent = `${prefix}${text}`;
+      //messagesEl.appendChild(p);
+      //messagesEl.scrollTop = messagesEl.scrollHeight;
+    }
+
+    function connect() {
+      ws = new WebSocket(WS_URL);
+
+      ws.addEventListener("open", () => {
+        // No extra UI; just log to chat in a minimal way
+        appendMessage("system", "Connected.");
+      });
+
+      ws.addEventListener("message", (event) => {
+        // Show whatever the server sends (string/binary -> string)
+        const text = typeof event.data === "string" ? event.data : "[binary message]";
+        appendMessage("server", text);
+      });
+
+      ws.addEventListener("close", () => {
+        appendMessage("system", "Disconnected.");
+        // Optional minimal auto-reconnect (keeps it functional on reloads)
+        // setTimeout(connect, 1000);
+      });
+
+      ws.addEventListener("error", () => {
+        // Let close handler handle reconnect; keep minimal
+      });
+    }
+
+    function sendMessage() {
+      const value = inputEl.value;
+      if (!value.trim()) return;
+
+      const payload = { type: 0, payload: value }; // NOTE: 'paylad' as required
+
+      // Show immediately in chat
+      appendMessage("client", value);
+
+      // Send to server
+      try {
+        ws.send(JSON.stringify(payload));
+      } catch (e) {
+        // Keep minimal: message already shown
+      }
+
+      inputEl.value = "";
+      inputEl.focus();
+    }
+
+    sendBtn.addEventListener("click", sendMessage);
+
+    // Nice-to-have without adding UI:
+    // Enter sends, Shift+Enter makes a newline (common chat behavior).
+    inputEl.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !e.shiftKey) {
+        e.preventDefault();
+        sendMessage();
+      }
+    });
+
+    connect();
+    inputEl.focus();
+  </script>
+
+</body>
+</html>
